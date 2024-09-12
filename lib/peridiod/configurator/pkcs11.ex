@@ -13,7 +13,10 @@ defmodule Peridiod.Configurator.PKCS11 do
     }
 
     cert =
-      case System.cmd("p11tool", ["--export-stapled", cert_id]) do
+      case System.cmd("p11tool", ["--export-stapled", cert_id],
+             stderr_to_stdout: true,
+             parallelism: true
+           ) do
         {cert_pem, 0} ->
           cert_pem |> X509.Certificate.from_pem!() |> X509.Certificate.to_der()
 
