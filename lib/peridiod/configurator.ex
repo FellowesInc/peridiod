@@ -179,6 +179,8 @@ defmodule Peridiod.Configurator do
         Configurator.File.config(peridio_config.node.key_pair_config, config)
       "pkcs11" ->
         Configurator.PKCS11.config(peridio_config.node.key_pair_config, config)
+      "tpm2tss" ->
+        Configurator.TPM2TSS.config(peridio_config.node.key_pair_config, config)
       type ->
         Logger.error("Unknown key pair type: #{type}")
     end
