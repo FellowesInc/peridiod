@@ -94,7 +94,7 @@ PKCS11 Identity using ATECC608B TrustAndGo
 The following is based on reviewing the delta [creation source code](https://github.com/verypossible/nerves_hub_web/blob/9c7e1fbb5232a43ee2706cd2a6b39a30fcb7dfed/apps/nerves_hub_web_core/lib/nerves_hub_web_core/firmwares/delta_updater/default.ex#L52) used by Peridio.
 
 ### Prerequisites
-* This has only been run locally on a MacBook with an Apple processor and an Ubuntu Linux machine.
+* This has been run locally on a MacBook with an Apple processor and on Ubuntu with Intel Processor.
 
 * [xdelta](https://github.com/jmacd/xdelta) installed.
 
@@ -124,33 +124,32 @@ Perform the following steps:
 
 4.The delta size is the file size of the `{delta_file_name}.img`. This is what would be downloaded for an update from old_version to update_version.
 
-### For Ubuntu Linux:
+### For Ubuntu (Intel Processor):
 
 Perform the following steps:
 
-1.Install xdelta: `sudo apt install xdelta3`
-    a.The executable will typically be installed in `/usr/bin/xdelta3`, and user can verify the installation with: `xdelta3 --version`
+1.Install xdelta: `sudo apt install xdelta3` OR `sudo apt-get install xdelta3`
+    a.The executable will typically be installed in `/usr/bin/xdelta3`, and user can verify the installation with: `xdelta3 -V`
 
 2.Getting the firmware versions:
 
-  a. Choose a directory to use for holding the images to be compared.
+  a. Choose a directory to use for holding the images to be compared. Eg. /delta_image_calc
 
   b. Download a released version from Peridio or build the desired version locally.
 
-  c. Move the .fw image to the delta comparison folder and rename it from `{UUID}.fw` to `{ASCII version}.img` to make it easier to reference and for xdelta to recognize the file type.
+  c. Move the .fw image `{old_image}` to folder `/delta_image_calc` and extract compressed .fw image file. 
 
-  d. Copy the release candidate from `{repo path}/blofeld_iot_firmware/_build/imx6_prod/nerves/images/blofeld_firmware.fw` to the delta comparison folder and rename to `{ASCII version}.img`.
+  d. Copy the release candidate `{update_version}` from `{repo path}/blofeld_iot_firmware/_build/imx6_prod/nerves/images/blofeld_firmware.fw` to the delta comparison folder `/delta_image_calc` and extract compressed file.
 
 3.Running the xdelta command:
 
-After downloading or building the necessary firmware images, run the following command in the terminal to generate the delta file:
+Now run the following command in the terminal to generate the delta file:
 `xdelta3 -A -S -f -s {old_version}.img {update_version}.img {delta_file_name}.img`
 Replace `{old_version}.img`, `{update_version}.img`, and `{delta_file_name}.img` with the appropriate filenames for your setup.
 
 4.Delta size:
 
-The delta size is the file size of the `{delta_file_name}.img`. This is the file that would be downloaded to update from the old version to the update version.
-
+The delta size is the file size of the `{delta_file_name}.img`. Please check properties of the file `{delta_file_name}.img` for delta size.
 
 
 ### Example:
