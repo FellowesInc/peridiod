@@ -89,3 +89,55 @@ PKCS11 Identity using ATECC608B TrustAndGo
   "cert_id": "pkcs11:token=MCHP;object=device;type=cert"
 }
 ```
+## How to determine the Peridio firmware update size aka “delta” size.
+
+The following is based on reviewing the delta [creation source code](https://github.com/verypossible/nerves_hub_web/blob/9c7e1fbb5232a43ee2706cd2a6b39a30fcb7dfed/apps/nerves_hub_web_core/lib/nerves_hub_web_core/firmwares/delta_updater/default.ex#L52) used by Peridio.
+
+### Prerequisites
+* This has only been run locally on a MacBook with an Apple processor.
+
+* [xdelta](https://github.com/jmacd/xdelta) installed.
+
+* The 2 Nerves generated .fw files to be compared.
+
+    * The desired download delta will depend on the firmware currently on an IoT board and the new firmware to be deployed. Older versions of firmware on a     board will result in downloading larger deltas. Since we want to minimize deltas, we should avoid big steps in firmware version deployments by using Peridio Deployments which are constrained to a particular current version to updated version. For example, if a device is on 3.0.2 and we want to update it to 4.4.1, deployments should be created which go from 3.0.2 → 3.3.0, 3.3.0 → 4.4.1. Which are the 2 releases after 3.0.2. Going straight from 3.0.2 → 4.4.1 will have a much bigger delta, meaning a bigger download, meaning more time required to download and so more opportunities for timeouts, restarts, and failures.
+
+Performing a 
+
+1.`brew install xdelta`
+
+  a.Executable should be at `/opt/homebrew/Cellar/xdelta/{version#}/bin/xdelta3`
+
+2.Getting the firmware versions. One can either build each version locally by changing to the specific branch and building a release for Prod (the easier option for the release candidate image). Or downloading the desired version from Peridio (the easier option for released firmware). 
+
+  a.Choose a directory to use for holding the images to be compared.
+
+  b.Download a released version from Peridio. 
+
+  c.Move the `.fw ` image to the delta comparison folder and rename from `{UUID}.fw` to `{ASCII version}.img` to make it easier to reference and for xdelta to recognize the file type.
+
+  d.Copy the release candidate from `{repo path}/blofeld_iot_firmware/_build/imx6_prod/nerves/images/blofeld_firmware.fw` to the delta comparison folder and rename to `{ASCII version}.img`
+
+3.Run `{xdelta bin path}/xdelta3 -A -S -f -s {old_version}.img {update_version}.img {delta_file_name}.img`
+
+4.The delta size is the file size of the `{delta_file_name}.img`. This is what would be downloaded for an update from old_version to update_version.
+
+ 
+
+### Example:
+
+Determining the delta from 4.4.1 → 4.4.2 = 55 KB
+
+`/opt/homebrew/Cellar/xdelta/3.1.0/bin/xdelta3 -A -S -s -f 4_4_1_vscode_prod/data/rootfs.img 4_4_2_vscode_prod/data/rootfs.img delta_41_42.img`
+
+### Sample Deltas
+
+* 2.0.1 → 3.0.2 = 761 KB
+
+* 3.0.2 → 3.3.3 = 366 KB
+
+* 3.3.3 → 4.4.1 = 6.4 MB
+
+* 4.4.1 → 4.4.2 = 55 KB
+
+* 4.4.2 → 4.4.3 RC = 86 KB
