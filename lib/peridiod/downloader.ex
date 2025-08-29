@@ -187,6 +187,7 @@ defmodule Peridiod.Downloader do
           {:noreply, reschedule_resume(state)}
         else
           {:stop, :unknown, state}
+        end
       end
   end
 
