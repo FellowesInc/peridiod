@@ -257,7 +257,8 @@ defmodule Peridiod.UpdateManager do
   defp start_fwup_stream(%UpdateInfo{} = update_info, state) do
     pid = self()
     fun = &send(pid, {:download, &1})
-    {:ok, download} = Downloader.start_download(update_info.firmware_url, fun)
+    retry_config = %RetryConfig{max_disconnects: 120, time_between_retries: 60_000}
+    {:ok, download} = Downloader.start_download(update_info.firmware_url, fun, retry_config)
 
     {:ok, fwup} =
       Fwup.stream(pid, fwup_args(state.fwup_config), fwup_env: state.fwup_config.fwup_env)
