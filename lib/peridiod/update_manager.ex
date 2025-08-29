@@ -58,7 +58,11 @@ defmodule Peridiod.UpdateManager do
   """
   @spec status(GenServer.server()) :: State.status()
   def status(manager \\ __MODULE__) do
-    GenServer.call(manager, :status)
+    if !is_nil(Process.whereis(manager)) do
+      GenServer.call(manager, :status)
+    else
+      {:error, :no_process}
+    end
   end
 
   @doc """
@@ -163,9 +167,11 @@ defmodule Peridiod.UpdateManager do
         {:noreply, %State{state | fwup: nil, update_info: nil, status: :idle}}
 
       {:progress, percent} ->
+        Logger.info("[Peridiod] FWUP updating: #{inspect(percent)}")
         {:noreply, %State{state | status: {:updating, percent}}}
 
       {:error, _, message} ->
+        Logger.error("[Peridiod] FWUP Error: %{inspect(message)}")
         {:noreply, %State{state | status: {:fwup_error, message}}}
 
       _ ->
@@ -186,8 +192,17 @@ defmodule Peridiod.UpdateManager do
 
   # Data from the downloader is sent to fwup
   def handle_info({:download, {:data, data}}, state) do
-    _ = Fwup.Stream.send_chunk(state.fwup, data)
+    Logger.debug(func: __ENV__.function, where_is_fwup_stream: Process.whereis(Fwup.Stream), data: data)
+    fwup_result = Fwup.Stream.send_chunk(state.fwup, data)
+    Logger.debug(func: __ENV__.function, fwup_result: fwup_result)
+
+    # Spike ^ crash_reason: {{:timeout, {GenServer, :call, [pid, {:send_chunk, the_data}, 60_000]
+    # Child Peridiod.UpdateManager of Supervisor Peridiod.Supervisor terminated
     {:noreply, state}
+  end
+
+  def handle_info(message, state) do
+    Logger.debug(func: __ENV__.function, action: :unhandled, reason: message, state: state)
   end
 
   @spec maybe_update_firmware(UpdateInfo.t(), State.t()) :: State.t()
@@ -247,6 +262,7 @@ defmodule Peridiod.UpdateManager do
     {:ok, fwup} =
       Fwup.stream(pid, fwup_args(state.fwup_config), fwup_env: state.fwup_config.fwup_env)
 
+    Logger.debug(func: __ENV__.function, action: :fwu_started, fwup: fwup)
     Logger.info("[Peridiod] Downloading firmware: #{update_info.firmware_url}")
 
     %State{
