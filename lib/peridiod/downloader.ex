@@ -104,6 +104,7 @@ defmodule Peridiod.Downloader do
 
   @impl GenServer
   def init([%URI{} = uri, fun, %RetryConfig{} = retry_args]) do
+    Process.flag(:trap_exit, true)
     timer = Process.send_after(self(), :max_timeout, retry_args.max_timeout)
 
     state =
@@ -148,11 +149,13 @@ defmodule Peridiod.Downloader do
           retry_args: %RetryConfig{max_disconnects: retry_number}
         } = state
       ) do
-    Logger.debug("[Peridiod] Max disconnects reached")
+    Logger.debug(func: __ENV__.function, action: :stop, reason: :max_disconnects_reached)
     {:stop, :max_disconnects_reached, state}
   end
 
   def handle_info(:resume, %Downloader{handler_fun: handler} = state) do
+    Logger.debug(func: __ENV__.function, action: :resume, next: :resume_download)
+
     case resume_download(state.uri, state) do
       {:ok, state} ->
         {:noreply, state, state.retry_args.idle_timeout}
@@ -165,6 +168,8 @@ defmodule Peridiod.Downloader do
   end
 
   def handle_info(message, %Downloader{handler_fun: handler} = state) do
+    Logger.debug(func: __ENV__.function, action: :message, message: message, conn: state.conn, next: :mint_stream)
+
     case Mint.HTTP.stream(state.conn, message) do
       {:ok, conn, responses} ->
         handle_responses(responses, %{state | conn: conn})
@@ -174,9 +179,18 @@ defmodule Peridiod.Downloader do
         handle_responses(responses, reschedule_resume(%{state | conn: conn}))
 
       :unknown ->
+        Logger.debug(func: __ENV__.function, action: :stop)
         {:stop, :unknown, state}
     end
   end
+
+    @impl GenServer
+  def terminate(reason, state) do
+    Logger.error(func: __ENV__.function, reason: reason, state: state)
+
+    state
+  end
+
 
   # schedules a message to be delivered based on retry args
   @spec reschedule_resume(t()) :: resume_rescheduled()
@@ -189,6 +203,7 @@ defmodule Peridiod.Downloader do
 
     timer = Process.send_after(self(), :resume, state.retry_args.time_between_retries)
     Logger.debug("[Peridiod] Increment retry counter #{retry_number + 1}")
+
     %Downloader{
       state
       | retry_timeout: timer,
@@ -217,6 +232,8 @@ defmodule Peridiod.Downloader do
   end
 
   defp handle_responses([response | rest], %Downloader{} = state) do
+    Logger.debug(func: __ENV__.function, action: :response)
+
     case handle_response(response, state) do
       # this `status != nil` thing seems really weird. Shouldn't be needed.
       %Downloader{status: status} = state when status != nil and status >= 400 ->
@@ -232,6 +249,8 @@ defmodule Peridiod.Downloader do
          %Downloader{downloaded_length: downloaded, content_length: downloaded} = state
        )
        when downloaded != 0 do
+    Logger.debug(func: __ENV__.function, action: :complete)
+
     _ = state.handler_fun.(:complete)
     {:stop, :normal, state}
   end
@@ -251,6 +270,8 @@ defmodule Peridiod.Downloader do
         %Downloader{request_ref: request_ref} = state
       )
       when status >= 300 and status < 400 do
+    Logger.debug(func: __ENV__.function, action: :status, reason: status)
+
     %Downloader{state | status: status}
   end
 
@@ -260,6 +281,8 @@ defmodule Peridiod.Downloader do
         %Downloader{request_ref: request_ref} = state
       )
       when status >= 400 do
+    Logger.debug(func: __ENV__.function, action: :error, reason: status)
+
     # kind of a hack to make the error type uniform
     state.handler_fun.({:error, %Mint.HTTPError{reason: {:http_error, status}}})
     %Downloader{state | status: status}
@@ -279,8 +302,9 @@ defmodule Peridiod.Downloader do
         %Downloader{request_ref: request_ref, status: status, handler_fun: handler} = state
       )
       when status >= 300 and status < 400 do
+
     location = fetch_location(headers)
-    Logger.debug("Redirecting to #{location}")
+    Logger.debug(func: __ENV__.function, action: :redirect, reason: location)
 
     state = reset(state)
 
@@ -330,20 +354,30 @@ defmodule Peridiod.Downloader do
         %Downloader{request_ref: request_ref, downloaded_length: downloaded} = state
       ) do
     _ = state.handler_fun.({:data, data})
-    Logger.debug("[Peridiod] Downloading :#{downloaded + byte_size(data)}")
+
+    Logger.debug(
+      "[Peridiod] Retry: #{state.retry_number} Downloading :#{downloaded + byte_size(data)}"
+    )
+
     %Downloader{state | downloaded_length: downloaded + byte_size(data)}
   end
 
   def handle_response({:done, request_ref}, %Downloader{request_ref: request_ref} = state) do
+    Logger.debug(func: __ENV__.function, action: :done, reason: request_ref)
+
     state
   end
 
   # ignore other messages when redirecting
   def handle_response(_, %Downloader{status: nil} = state) do
+    Logger.debug(func: __ENV__.function, action: :ignore, reason: :nil_state)
+
     state
   end
 
   defp reset(%Downloader{} = state) do
+    Logger.debug(func: __ENV__.function)
+
     %Downloader{
       state
       | retry_number: 0,
@@ -358,7 +392,7 @@ defmodule Peridiod.Downloader do
           | {:error, Mint.HTTP.t(), Mint.Types.error()}
   defp resume_download(
          %URI{scheme: scheme, host: host, port: port, path: path, query: query} = uri,
-         %Downloader{} = state
+         %Downloader{downloaded_length: r, content_length: total} = state
        )
        when scheme in ["https", "http"] do
     request_headers =
@@ -371,10 +405,14 @@ defmodule Peridiod.Downloader do
     # like this. There may be a better way to do this..
     path = if query, do: "#{path}?#{query}", else: path
 
-    Logger.debug("Resuming download attempt number #{state.retry_number} #{uri}")
+    Logger.debug(
+      "Resuming download attempt number #{state.retry_number} #{uri}, resume range: bytes=#{r}-#{total}"
+    )
 
     with {:ok, conn} <- Mint.HTTP.connect(String.to_existing_atom(scheme), host, port),
          {:ok, conn, request_ref} <- Mint.HTTP.request(conn, "GET", path, request_headers, nil) do
+      Logger.debug(func: __ENV__.function, action: :mint_connect, conn: conn)
+
       {:ok,
        %Downloader{
          state
@@ -384,6 +422,10 @@ defmodule Peridiod.Downloader do
            status: nil,
            response_headers: []
        }}
+    else
+      error ->
+        Logger.debug(func: __ENV__.function, mint_error: error)
+        error
     end
   end
 
