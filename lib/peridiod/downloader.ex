@@ -179,9 +179,15 @@ defmodule Peridiod.Downloader do
         handle_responses(responses, reschedule_resume(%{state | conn: conn}))
 
       :unknown ->
-        Logger.debug(func: __ENV__.function, action: :stop)
-        {:stop, :unknown, state}
-    end
+        Logger.debug(func: __ENV__.function, action: :maybe_stop)
+        # if we have had some successful data sent to us, lets try resuming the download,
+        # otherwise we should stop and exit
+        if state.downloaded_length > 0 do
+          state = maybe_close_connection(state)
+          {:noreply, reschedule_resume(state)}
+        else
+          {:stop, :unknown, state}
+      end
   end
 
     @impl GenServer
@@ -191,6 +197,16 @@ defmodule Peridiod.Downloader do
     state
   end
 
+  defp maybe_close_connection(%Downloader{conn: nil} = state) do
+    state
+  end
+
+  defp maybe_close_connection(%Downloader{conn: conn} = state) do
+    Logger.error(func: __ENV__.function, action: :close_conn, state: state)
+
+    _ = Mint.HTTP.close(conn)
+    %{state | conn: nil}
+  end
 
   # schedules a message to be delivered based on retry args
   @spec reschedule_resume(t()) :: resume_rescheduled()
@@ -409,7 +425,7 @@ defmodule Peridiod.Downloader do
       "Resuming download attempt number #{state.retry_number} #{uri}, resume range: bytes=#{r}-#{total}"
     )
 
-    with {:ok, conn} <- Mint.HTTP.connect(String.to_existing_atom(scheme), host, port),
+    with {:ok, conn} <- Mint.HTTP.connect(String.to_existing_atom(scheme), host, port, log: true),
          {:ok, conn, request_ref} <- Mint.HTTP.request(conn, "GET", path, request_headers, nil) do
       Logger.debug(func: __ENV__.function, action: :mint_connect, conn: conn)
 
