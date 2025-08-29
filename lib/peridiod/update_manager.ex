@@ -9,7 +9,7 @@ defmodule Peridiod.UpdateManager do
   """
   use GenServer
 
-  alias Peridiod.{Downloader, FwupConfig, Configurator, Client}
+  alias Peridiod.{Downloader, Downloader.RetryConfig, FwupConfig, Configurator, Client}
   alias Peridiod.Message.UpdateInfo
 
   require Logger
