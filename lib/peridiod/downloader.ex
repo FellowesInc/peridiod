@@ -167,8 +167,15 @@ defmodule Peridiod.Downloader do
     end
   end
 
-  def handle_info(message, %Downloader{handler_fun: handler} = state) do
-    Logger.debug(func: __ENV__.function, action: :message, message: message, conn: state.conn, next: :mint_stream)
+  def handle_info(message, %Downloader{conn: conn, handler_fun: handler} = state)
+      when Mint.HTTP.is_connection_message(conn, message) do
+    Logger.debug(
+      func: __ENV__.function,
+      action: :message,
+      message: message,
+      conn: conn,
+      next: :mint_stream
+    )
 
     case Mint.HTTP.stream(state.conn, message) do
       {:ok, conn, responses} ->
@@ -179,34 +186,33 @@ defmodule Peridiod.Downloader do
         handle_responses(responses, reschedule_resume(%{state | conn: conn}))
 
       :unknown ->
-        Logger.debug(func: __ENV__.function, action: :maybe_stop)
-        # if we have had some successful data sent to us, lets try resuming the download,
-        # otherwise we should stop and exit
-        if state.downloaded_length > 0 do
-          state = maybe_close_connection(state)
-          {:noreply, reschedule_resume(state)}
-        else
-          {:stop, :unknown, state}
-        end
-      end
+        Logger.warning(
+          func: __ENV__.function,
+          action: :ignore,
+          warning: :mint_unrecognized,
+          message: message
+        )
+
+        {:noreply, state}
+    end
   end
 
-    @impl GenServer
+  def handle_info(message, state) do
+    Logger.warning(
+      func: __ENV__.function,
+      action: :ignore,
+      warning: :unrecognized,
+      message: message
+    )
+
+    {:noreply, state}
+  end
+
+  @impl GenServer
   def terminate(reason, state) do
-    Logger.error(func: __ENV__.function, reason: reason, state: state)
+    Logger.notice(func: __ENV__.function, reason: reason, state: state)
 
     state
-  end
-
-  defp maybe_close_connection(%Downloader{conn: nil} = state) do
-    state
-  end
-
-  defp maybe_close_connection(%Downloader{conn: conn} = state) do
-    Logger.error(func: __ENV__.function, action: :close_conn, state: state)
-
-    _ = Mint.HTTP.close(conn)
-    %{state | conn: nil}
   end
 
   # schedules a message to be delivered based on retry args
