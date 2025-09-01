@@ -19,6 +19,7 @@ defmodule Peridiod.Downloader do
 
   alias Peridiod.{Downloader, Downloader.RetryConfig, Downloader.TimeoutCalculation}
   require Logger
+  require Mint.HTTP
 
   defstruct uri: nil,
             conn: nil,
