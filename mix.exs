@@ -31,7 +31,8 @@ defmodule Peridiod.MixProject do
       {:hackney, "~> 1.10"},
       {:uboot_env, "~> 1.0"},
       {:slipstream, "~> 1.0 or ~> 0.8"},
-      {:x509, "~> 0.8"}
+      {:x509, "~> 0.8"},
+      {:mint, "~> 1.0"}
     ]
   end
 end
