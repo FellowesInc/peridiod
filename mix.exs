@@ -12,12 +12,14 @@ defmodule Peridiod.MixProject do
         peridiod: [
           applications: [peridiod: :permanent],
           steps: [:assemble, :tar],
-          include_erts: System.get_env("MIX_TARGET_INCLUDE_ERTS") || true]
+          include_erts: System.get_env("MIX_TARGET_INCLUDE_ERTS") || true
+        ]
       ]
     ]
   end
 
-  def application, do: [extra_applications: [:crypto, :logger, :inets], mod: {Peridiod.Application, []}]
+  def application,
+    do: [extra_applications: [:crypto, :logger, :inets], mod: {Peridiod.Application, []}]
 
   defp deps do
     [
@@ -28,7 +30,8 @@ defmodule Peridiod.MixProject do
       {:hackney, "~> 1.10"},
       {:uboot_env, "~> 1.0"},
       {:slipstream, "~> 1.0 or ~> 0.8"},
-      {:x509, "~> 0.8"}
+      {:x509, "~> 0.8"},
+      {:mint, "~> 1.0"}
     ]
   end
 end

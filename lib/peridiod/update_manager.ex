@@ -192,7 +192,12 @@ defmodule Peridiod.UpdateManager do
 
   # Data from the downloader is sent to fwup
   def handle_info({:download, {:data, data}}, state) do
-    Logger.debug(func: __ENV__.function, where_is_fwup_stream: Process.whereis(Fwup.Stream), data: data)
+    Logger.debug(
+      func: __ENV__.function,
+      where_is_fwup_stream: Process.whereis(Fwup.Stream),
+      data: data
+    )
+
     fwup_result = Fwup.Stream.send_chunk(state.fwup, data)
     Logger.debug(func: __ENV__.function, fwup_result: fwup_result)
 
