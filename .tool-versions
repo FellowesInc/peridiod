@@ -1,0 +1,6 @@
+# Changing Elixir means you must adapt ./lib/mix/release.ex to match:
+# https://github.com/elixir-lang/elixir/blob/v1.18.3/lib/mix/lib/mix/release.ex
+erlang 27.3.4.2
+elixir 1.18.3-otp-27
+awscli 2.10.2
+direnv 2.32.2
