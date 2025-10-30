@@ -6,6 +6,8 @@ defmodule Peridiod.Socket do
   alias Peridiod.UpdateManager
   alias Peridiod.Configurator
 
+  alias Mint.WebSocket.UpgradeFailureError
+
   @rejoin_after Application.compile_env(:peridiod, :rejoin_after, 5_000)
 
   defmodule State do
@@ -26,6 +28,8 @@ defmodule Peridiod.Socket do
 
   @console_topic "console"
   @device_topic "device"
+
+  @max_redirects 2
 
   def start_link(_opts) do
     GenServer.start_link(__MODULE__, nil, name: __MODULE__)
@@ -62,7 +66,9 @@ defmodule Peridiod.Socket do
       new_socket()
       |> assign(params: config.params)
       |> assign(remote_iex: config.remote_iex)
-      |> assign(getty_pid: nil)
+      |> assign(iex_pid: nil)
+      |> assign(iex_timer: nil)
+      |> assign(redirect_count: 0)
       |> connect!(opts)
 
     Process.flag(:trap_exit, true)
@@ -82,6 +88,7 @@ defmodule Peridiod.Socket do
       socket
       |> join(@device_topic, device_join_params)
       |> maybe_join_console()
+      |> assign(redirect_count: 0)
 
     {:ok, socket}
   end
@@ -134,20 +141,10 @@ defmodule Peridiod.Socket do
   # Device API messages
   #
   def handle_message(@device_topic, "reboot", _params, socket) do
-    Logger.warning("Reboot Request from Peridiod")
+    Logger.warn("Reboot Request from Peridiod")
     _ = push(socket, @device_topic, "rebooting", %{})
 
     System.cmd("reboot", [], stderr_to_stdout: true)
-    {:ok, socket}
-  end
-
-  def handle_message(
-        @console_topic,
-        "window_size",
-        %{"height" => _height, "width" => _width},
-        socket
-      ) do
-
     {:ok, socket}
   end
 
@@ -167,35 +164,57 @@ defmodule Peridiod.Socket do
   # Console API messages
   #
   def handle_message(@console_topic, "restart", _payload, socket) do
-    Logger.warning("[#{inspect(__MODULE__)}] Restarting IEx process from web request")
+    Logger.warn("[#{inspect(__MODULE__)}] Restarting IEx process from web request")
 
     _ = push(socket, @console_topic, "up", %{data: "\r*** Restarting IEx ***\r"})
 
     socket =
       socket
-      |> stop_getty()
-      |> start_getty()
+      |> stop_iex()
+      |> start_iex()
 
-    {:ok, socket}
+    {:ok, set_iex_timer(socket)}
   end
 
-  def handle_message(@console_topic, message, payload, %{assigns: %{getty_pid: nil}} = socket) do
-    stop_getty(socket)
-    handle_message(@console_topic, message, payload, start_getty(socket))
+  def handle_message(@console_topic, message, payload, %{assigns: %{iex_pid: nil}} = socket) do
+    handle_message(@console_topic, message, payload, start_iex(socket))
   end
 
   def handle_message(@console_topic, "dn", %{"data" => data}, socket) do
-    Peridiod.Getty.send_data(socket.assigns.getty_pid, data)
-    {:ok, socket}
+    _ = ExTTY.send_text(socket.assigns.iex_pid, data)
+    {:ok, set_iex_timer(socket)}
+  end
+
+  def handle_message(
+        @console_topic,
+        "window_size",
+        %{"height" => height, "width" => width},
+        socket
+      ) do
+    _ = ExTTY.window_change(socket.assigns.iex_pid, width, height)
+    {:ok, set_iex_timer(socket)}
   end
 
   @impl Slipstream
   def handle_info({:tty_data, data}, socket) do
     _ = push(socket, @console_topic, "up", %{data: data})
+    {:noreply, set_iex_timer(socket)}
+  end
+
+  def handle_info({:EXIT, iex_pid, reason}, %{assigns: %{iex_pid: iex_pid}} = socket) do
+    msg = "\r******* Remote IEx stopped: #{inspect(reason)} *******\r"
+    _ = push(socket, @console_topic, "up", %{data: msg})
+    Logger.warn(msg)
+
+    socket =
+      socket
+      |> start_iex()
+      |> set_iex_timer()
+
     {:noreply, socket}
   end
 
-  def handle_info({:getty, _, :timeout}, socket) do
+  def handle_info(:iex_timeout, socket) do
     msg = """
     \r
     ****************************************\r
@@ -207,33 +226,11 @@ defmodule Peridiod.Socket do
 
     _ = push(socket, @console_topic, "up", %{data: msg})
 
-    {:noreply, stop_getty(socket)}
-  end
-
-  def handle_info({:getty, _, {:error, :eio}}, socket) do
-    msg = "\r******* Remote Console stopped: eio *******\r"
-    _ = push(socket, @console_topic, "up", %{data: msg})
-    Logger.warning(msg)
-
-    socket =
-      socket
-      |> stop_getty()
-      |> start_getty()
-
-    {:noreply, socket}
-  end
-
-  def handle_info({:getty, _pid, data}, socket) do
-    _ = push(socket, @console_topic, "up", %{data: data})
-    {:noreply, socket}
-  end
-
-  def handle_info({:EXIT, _pid, :normal}, socket) do
-    {:noreply, socket}
+    {:noreply, stop_iex(socket)}
   end
 
   def handle_info(msg, socket) do
-    Logger.warning("[#{inspect(__MODULE__)}] Unhandled handle_info: #{inspect(msg)}")
+    Logger.warn("[#{inspect(__MODULE__)}] Unhandled handle_info: #{inspect(msg)}")
     {:noreply, socket}
   end
 
@@ -250,6 +247,51 @@ defmodule Peridiod.Socket do
   @impl Slipstream
   def handle_disconnect(reason, socket) do
     _ = Client.handle_error(reason)
+
+    Logger.error("[PeridioD] Disconnected, error: #{inspect(reason)}")
+
+    channel_config = %{
+      socket.channel_config
+      | reconnect_after_msec: Peridiod.Backoff.delay_list(1000, 60000, 0.50)
+    }
+
+    %{socket | channel_config: channel_config}
+    |> handle_redirect(reason)
+  end
+
+  defp handle_redirect(
+         %{assigns: %{redirect_count: redirect_count}} = socket,
+         {:error,
+          {:upgrade_failure,
+           %{reason: %UpgradeFailureError{status_code: status, headers: headers}}}} = error
+       )
+       when status >= 300 and status < 400 do
+    if redirect_count < @max_redirects do
+      {_, location} = Enum.find(headers, fn {k, _v} -> k == "location" end)
+
+      uri = URI.merge(socket.channel_config.uri, URI.parse(location))
+
+      uri =
+        case uri.scheme do
+          "http" -> %{uri | scheme: "ws"}
+          "https" -> %{uri | scheme: "wss"}
+          _ -> uri
+        end
+
+      channel_config = %{socket.channel_config | uri: uri}
+
+      Logger.info("[PeridioD] redirect received : #{URI.to_string(uri)}")
+
+      %{socket | channel_config: channel_config}
+      |> update(:redirect_count, &(&1 + 1))
+      |> reconnect()
+    else
+      Logger.error("[PeridioD] maximum redirect count reached : #{inspect(error)}")
+      {:ok, socket}
+    end
+  end
+
+  defp handle_redirect(socket, _reason) do
     reconnect(socket)
   end
 
@@ -280,19 +322,33 @@ defmodule Peridiod.Socket do
     end
   end
 
-  defp start_getty(socket) do
-    Logger.debug("Start getty")
-    {:ok, getty_pid} = Peridiod.Getty.start_link([])
+  defp set_iex_timer(socket) do
+    timeout = Application.get_env(:peridiod, :remote_iex_timeout, 300) * 1000
+    old_timer = socket.assigns[:iex_timer]
 
-    socket
-    |> assign(getty_pid: getty_pid)
+    _ = if old_timer, do: Process.cancel_timer(old_timer)
+
+    assign(socket, iex_timer: Process.send_after(self(), :iex_timeout, timeout))
   end
 
-  defp stop_getty(%{assigns: %{getty_pid: nil}} = socket), do: socket
-  defp stop_getty(%{assigns: %{getty_pid: getty_pid}} = socket) do
-    _ = if Process.alive?(getty_pid), do: Peridiod.Getty.stop(getty_pid)
+  defp start_iex(socket) do
+    shell_opts = [[dot_iex_path: dot_iex_path()]]
+    {:ok, iex_pid} = ExTTY.start_link(handler: self(), type: :elixir, shell_opts: shell_opts)
+    # %{state | iex_pid: iex_pid}
+    assign(socket, iex_pid: iex_pid)
+  end
 
-    socket
-    |> assign(getty_pid: nil)
+  defp dot_iex_path() do
+    [".iex.exs", "~/.iex.exs", "/etc/iex.exs"]
+    |> Enum.map(&Path.expand/1)
+    |> Enum.find("", &File.regular?/1)
+  end
+
+  defp stop_iex(%{assigns: %{iex_pid: nil}} = socket), do: socket
+
+  defp stop_iex(%{assigns: %{iex_pid: iex}} = socket) do
+    _ = Process.unlink(iex)
+    :ok = GenServer.stop(iex, 10_000)
+    assign(socket, iex_pid: nil)
   end
 end
