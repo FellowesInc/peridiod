@@ -124,16 +124,34 @@ defmodule Peridiod.Downloader do
   # this message is scheduled during init/1
   # it is a extreme condition where regardless of download attempts,
   # idle timeouts etc, this entire process has lived for TOO long.
-  def handle_info(:max_timeout, %Downloader{retry_number: retry_number, downloaded_length: downloaded} = state) do
-    :telemetry.execute(~w(peridiod ota resumes)a, %{count: retry_number}, %{outcome: "max_timeout_reached"})
-    :telemetry.execute(~w(peridiod ota download)a, %{size: downloaded}, %{outcome: "max_timeout_reached"})
+  def handle_info(
+        :max_timeout,
+        %Downloader{retry_number: retry_number, downloaded_length: downloaded} = state
+      ) do
+    :telemetry.execute(~w(peridiod ota resumes)a, %{count: retry_number}, %{
+      outcome: "max_timeout_reached"
+    })
+
+    :telemetry.execute(~w(peridiod ota download)a, %{size: downloaded}, %{
+      outcome: "max_timeout_reached"
+    })
+
     {:stop, :max_timeout_reached, state}
   end
 
   # this message is scheduled when we receive the `content_length` value
-  def handle_info(:worst_case_download_speed_timeout, %Downloader{retry_number: retry_number, downloaded_length: downloaded} = state) do
-    :telemetry.execute(~w(peridiod ota resumes)a, %{count: retry_number}, %{outcome: "worst_case_download_speed_reached"})
-    :telemetry.execute(~w(peridiod ota download)a, %{size: downloaded}, %{outcome: "worst_case_download_speed_reached"})
+  def handle_info(
+        :worst_case_download_speed_timeout,
+        %Downloader{retry_number: retry_number, downloaded_length: downloaded} = state
+      ) do
+    :telemetry.execute(~w(peridiod ota resumes)a, %{count: retry_number}, %{
+      outcome: "worst_case_download_speed_reached"
+    })
+
+    :telemetry.execute(~w(peridiod ota download)a, %{size: downloaded}, %{
+      outcome: "worst_case_download_speed_reached"
+    })
+
     {:stop, :worst_case_download_speed_reached, state}
   end
 
@@ -149,11 +167,22 @@ defmodule Peridiod.Downloader do
   # message is scheduled when a resumable event happens.
   def handle_info(
         :resume,
-        %Downloader{retry_number: retry_number, downloaded_length: downloaded, retry_args: %RetryConfig{max_disconnects: retry_number}} = state
+        %Downloader{
+          retry_number: retry_number,
+          downloaded_length: downloaded,
+          retry_args: %RetryConfig{max_disconnects: retry_number}
+        } = state
       ) do
     Logger.debug(func: __ENV__.function, action: :stop, reason: :max_disconnects_reached)
-    :telemetry.execute(~w(peridiod ota resumes)a, %{count: retry_number}, %{outcome: "max_disconnects_reached"})
-    :telemetry.execute(~w(peridiod ota download)a, %{size: downloaded}, %{outcome: "max_disconnects_reached"})
+
+    :telemetry.execute(~w(peridiod ota resumes)a, %{count: retry_number}, %{
+      outcome: "max_disconnects_reached"
+    })
+
+    :telemetry.execute(~w(peridiod ota download)a, %{size: downloaded}, %{
+      outcome: "max_disconnects_reached"
+    })
+
     {:stop, :max_disconnects_reached, state}
   end
 
@@ -261,11 +290,20 @@ defmodule Peridiod.Downloader do
   defp handle_responses([response | rest], %Downloader{} = state) do
     Logger.debug(func: __ENV__.function, action: :response)
 
-    case handle_response(response, %Downloader{retry_number: retry_number, downloaded_length: downloaded} = state) do
+    case handle_response(
+           response,
+           %Downloader{retry_number: retry_number, downloaded_length: downloaded} = state
+         ) do
       # this `status != nil` thing seems really weird. Shouldn't be needed.
       %Downloader{status: status} = state when status != nil and status >= 400 ->
-        :telemetry.execute(~w(peridiod ota resumes)a, %{count: retry_number}, %{outcome: "http_error"})
-        :telemetry.execute(~w(peridiod ota download)a, %{size: downloaded}, %{outcome: "http_error"})
+        :telemetry.execute(~w(peridiod ota resumes)a, %{count: retry_number}, %{
+          outcome: "http_error"
+        })
+
+        :telemetry.execute(~w(peridiod ota download)a, %{size: downloaded}, %{
+          outcome: "http_error"
+        })
+
         {:stop, {:http_error, status}, state}
 
       state ->
@@ -275,7 +313,11 @@ defmodule Peridiod.Downloader do
 
   defp handle_responses(
          [],
-         %Downloader{retry_number: retry_number, downloaded_length: downloaded, content_length: downloaded} = state
+         %Downloader{
+           retry_number: retry_number,
+           downloaded_length: downloaded,
+           content_length: downloaded
+         } = state
        )
        when downloaded != 0 do
     Logger.debug(func: __ENV__.function, action: :complete)
