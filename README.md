@@ -35,6 +35,19 @@ Peridiod is configured via a json formatted file on the filesystem. The location
 
 More information about certificate auth can be found in the [Peridio Documentation](docs.peridio.com)
 
+### Socket Connection Backoff
+
+The socket connection backoff can be configured via Elixir application config:
+
+```elixir
+config :peridiod, :socket_connection_backoff,
+  min_interval: 1_000,   # minimum delay in ms (default: 1_000)
+  max_interval: 60_000,  # maximum delay in ms (default: 60_000)
+  jitter: 0.50           # proportion of delay added as jitter (default: 0.50)
+```
+
+The delay doubles from `min_interval` up to `max_interval`, with up to `jitter` proportion of randomness added to each interval to avoid thundering herd problems.
+
 ### Example Configurations
 
 #### Common
