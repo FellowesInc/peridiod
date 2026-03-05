@@ -197,14 +197,16 @@ defmodule Peridiod.Configurator do
     transport_opts = config.socket[:transport_opts] || []
     transport_opts = Keyword.put(transport_opts, :socket_opts, config.ssl)
 
+    backoff = Application.get_env(:peridiod, :socket_connection_backoff, [])
+    min_interval = Keyword.get(backoff, :min_interval, 1_000)
+    max_interval = Keyword.get(backoff, :max_interval, 60_000)
+    jitter = Keyword.get(backoff, :jitter, 0.50)
+
     socket =
       config.socket
       |> Keyword.put(:transport_opts, transport_opts)
       |> Keyword.put_new_lazy(:reconnect_after_msec, fn ->
-        # Default retry interval
-        # 1 second minimum delay that doubles up to 60 seconds. Up to 50% of
-        # the delay is added to introduce jitter into the retry attempts.
-        Backoff.delay_list(1000, 60000, 0.50)
+        Backoff.delay_list(min_interval, max_interval, jitter)
       end)
 
     %{config | socket: socket}
