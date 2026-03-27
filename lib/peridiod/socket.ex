@@ -62,6 +62,8 @@ defmodule Peridiod.Socket do
       reconnect_after_msec: config.socket[:reconnect_after_msec]
     ]
 
+    :telemetry.execute(~w(peridiod socket connect)a, %{}, %{status: :connecting})
+
     socket =
       new_socket()
       |> assign(params: config.params)
@@ -78,6 +80,7 @@ defmodule Peridiod.Socket do
 
   @impl Slipstream
   def handle_connect(socket) do
+    :telemetry.execute(~w(peridiod socket connect)a, %{}, %{status: :connected})
     currently_downloading_uuid = UpdateManager.currently_downloading_uuid()
 
     device_join_params =
@@ -95,6 +98,7 @@ defmodule Peridiod.Socket do
 
   @impl Slipstream
   def handle_join(@device_topic, reply, socket) do
+    :telemetry.execute(~w(peridiod socket connect)a, %{}, %{status: :active})
     Logger.debug("[#{inspect(__MODULE__)}] Joined Device channel")
     Peridiod.Connection.connected()
     _ = handle_join_reply(reply)
@@ -246,6 +250,7 @@ defmodule Peridiod.Socket do
 
   @impl Slipstream
   def handle_disconnect(reason, socket) do
+    :telemetry.execute(~w(peridiod socket connect)a, %{}, %{status: :disconnected, reason: reason})
     _ = Client.handle_error(reason)
 
     Logger.error("[PeridioD] Disconnected, error: #{inspect(reason)}")
