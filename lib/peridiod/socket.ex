@@ -257,14 +257,14 @@ defmodule Peridiod.Socket do
 
     channel_config = %{
       socket.channel_config
-      | reconnect_after_msec: calcaulte_reconnect_delays()
+      | reconnect_after_msec: calculate_reconnect_delays()
     }
 
     %{socket | channel_config: channel_config}
     |> handle_redirect(reason)
   end
 
-  defp calcaulte_reconnect_delays() do
+  defp calculate_reconnect_delays() do
     backoff = Application.get_env(:peridiod, :socket_connection_backoff, [])
     min_interval = Keyword.get(backoff, :min_interval, 1_000)
     max_interval = Keyword.get(backoff, :max_interval, 60_000)
