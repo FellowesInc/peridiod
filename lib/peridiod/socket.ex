@@ -295,6 +295,8 @@ defmodule Peridiod.Socket do
 
       Logger.info("[PeridioD] redirect received : #{URI.to_string(uri)}")
 
+      :telemetry.execute(~w(peridiod socket connect)a, %{}, %{status: :connecting})
+
       %{socket | channel_config: channel_config}
       |> update(:redirect_count, &(&1 + 1))
       |> reconnect()
@@ -305,6 +307,7 @@ defmodule Peridiod.Socket do
   end
 
   defp handle_redirect(socket, _reason) do
+    :telemetry.execute(~w(peridiod socket connect)a, %{}, %{status: :connecting})
     reconnect(socket)
   end
 
